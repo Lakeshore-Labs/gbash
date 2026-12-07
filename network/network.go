@@ -591,7 +591,7 @@ func normalizeAllowList(entries []string) (normalized []allowListEntry, problems
 			continue
 		}
 		parsed, err := url.Parse(entry)
-		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
 			problems = append(problems, fmt.Sprintf("invalid allowlist URL %q", entry))
 			continue
 		}
