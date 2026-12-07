@@ -168,6 +168,15 @@ func WithDoer(doer HTTPDoer) Option {
 	}
 }
 
+// WithTransport sends each request through rt, one hop at a time: the client checks a redirect against the
+// allowlist and follows it itself, as it does over its own transport. rt is where an embedder enforces its own
+// network policy, such as refusing internal addresses.
+func WithTransport(rt http.RoundTripper) Option {
+	return func(client *HTTPClient) {
+		client.doer = singleHop(rt)
+	}
+}
+
 func WithResolver(resolver Resolver) Option {
 	return func(client *HTTPClient) {
 		client.resolver = resolver
@@ -196,16 +205,21 @@ func New(cfg *Config, opts ...Option) (*HTTPClient, error) {
 }
 
 func (c *HTTPClient) defaultDoer() HTTPDoer {
+	return singleHop(&http.Transport{
+		Proxy:                 nil,
+		DialContext:           c.dialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	})
+}
+
+// singleHop is a client over rt that returns a redirect rather than following it, so Do checks every hop.
+func singleHop(rt http.RoundTripper) *http.Client {
 	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			DialContext:           c.dialContext,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-		},
+		Transport: rt,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -601,6 +615,10 @@ func normalizeAllowList(entries []string) (normalized []allowListEntry, problems
 		}
 		if parsed.User != nil {
 			problems = append(problems, fmt.Sprintf("allowlist URL must not include userinfo: %q", entry))
+			continue
+		}
+		if parsed.Hostname() == "*" && parsed.Port() != "" {
+			problems = append(problems, fmt.Sprintf("allowlist URL with host * must not name a port: %q", entry))
 			continue
 		}
 		if err := normalizeURLPath(parsed); err != nil {

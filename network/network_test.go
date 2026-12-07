@@ -50,7 +50,7 @@ func (staticHTTPDoer) Do(*http.Request) (*http.Response, error) {
 
 func TestNewRejectsInvalidAllowList(t *testing.T) {
 	t.Parallel()
-	for _, prefix := range []string{"example.com", "https://:8443/"} {
+	for _, prefix := range []string{"example.com", "https://:8443/", "https://*:443/"} {
 		if _, err := New(&Config{AllowedURLPrefixes: []string{prefix}}); err == nil {
 			t.Errorf("New(%q) error = nil, want invalid config error", prefix)
 		}
@@ -870,3 +870,25 @@ func TestClientRefusesAnAddressWithNoHostname(t *testing.T) {
 type doerFunc func(*http.Request) (*http.Response, error)
 
 func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Over a transport of the embedder's, a redirect still comes back to the client, which checks it before it follows.
+func TestWithTransportReturnsEachRedirectToTheClient(t *testing.T) {
+	t.Parallel()
+	var hops []string
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		hops = append(hops, r.URL.String())
+		return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"https://example.com/private"}}, Body: http.NoBody, Request: r}, nil
+	})
+	client, err := New(&Config{AllowedURLPrefixes: []string{"https://example.com/public/"}}, WithTransport(rt))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	_, err = client.Do(context.Background(), &Request{URL: "https://example.com/public/a", FollowRedirects: true})
+	if !IsDenied(err) || len(hops) != 1 {
+		t.Fatalf("Do() error = %v after hops %v; want the redirect refused before it is sent", err, hops)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -201,8 +201,9 @@ type ReadWriteDirectoryOptions struct {
 // the network package defaults.
 type NetworkConfig struct {
 	// AllowedURLPrefixes is the URL allowlist for sandbox HTTP access. A prefix
-	// whose host is "*", such as "https://*", allows every host of its scheme;
-	// pair it with DenyPrivateRanges or a Doer that refuses internal addresses.
+	// whose host is "*", such as "https://*", allows every host and port of its
+	// scheme; pair it with DenyPrivateRanges or a transport that refuses internal
+	// addresses (network.WithTransport).
 	AllowedURLPrefixes []string
 
 	// AllowedMethods restricts which HTTP methods may be used. When empty, GET
