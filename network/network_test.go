@@ -851,3 +851,23 @@ func TestClientAllowsEveryHostOfAWildcardScheme(t *testing.T) {
 		t.Errorf("Do(http://example.com/) error = %v, want denied: the wildcard is https's alone", err)
 	}
 }
+
+// A port alone is no host, also for a prefix that allows every host.
+func TestClientRefusesAnAddressWithNoHostname(t *testing.T) {
+	t.Parallel()
+	called := false
+	client, err := New(&Config{AllowedURLPrefixes: []string{"https://*"}}, WithDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+		called = true
+		return nil, errors.New("reached")
+	})))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if _, err := client.Do(context.Background(), &Request{URL: "https://:8443/"}); !IsDenied(err) || called {
+		t.Fatalf("Do(https://:8443/) error = %v, doer called %v; want denied before the doer", err, called)
+	}
+}
+
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }

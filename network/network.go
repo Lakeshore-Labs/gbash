@@ -472,7 +472,7 @@ func (c *HTTPClient) allowedURL(ctx context.Context, rawURL string) (*url.URL, e
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return nil, &AccessDeniedError{URL: rawURL, Reason: "only http and https are allowed"}
 	}
-	if parsed.Host == "" || parsed.Opaque != "" {
+	if parsed.Hostname() == "" || parsed.Opaque != "" {
 		return nil, &AccessDeniedError{URL: rawURL, Reason: "missing host"}
 	}
 	if err := normalizeURLPath(parsed); err != nil {
