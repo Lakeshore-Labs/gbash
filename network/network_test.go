@@ -907,15 +907,18 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 // A nil transport keeps the client's own, which no proxy setting of the host reaches.
 func TestWithTransportOfNilKeepsTheClientsOwn(t *testing.T) {
 	t.Parallel()
-	client, err := New(&Config{AllowedURLPrefixes: []string{"https://*"}}, WithTransport(nil))
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	doer, ok := client.doer.(*http.Client)
-	if !ok {
-		t.Fatalf("doer = %#v, want an *http.Client", client.doer)
-	}
-	if transport, own := doer.Transport.(*http.Transport); !own || transport.Proxy != nil {
-		t.Fatalf("doer's transport = %#v, want the client's own", doer.Transport)
+	var unset *http.Transport
+	for _, rt := range []http.RoundTripper{nil, unset} {
+		client, err := New(&Config{AllowedURLPrefixes: []string{"https://*"}}, WithTransport(rt))
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		doer, ok := client.doer.(*http.Client)
+		if !ok {
+			t.Fatalf("doer = %#v, want an *http.Client", client.doer)
+		}
+		if transport, own := doer.Transport.(*http.Transport); !own || transport == nil || transport.Proxy != nil {
+			t.Fatalf("WithTransport(%#v): doer's transport = %#v, want the client's own", rt, doer.Transport)
+		}
 	}
 }

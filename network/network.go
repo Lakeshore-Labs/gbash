@@ -170,13 +170,14 @@ func WithDoer(doer HTTPDoer) Option {
 
 // WithTransport sends each request through rt, one hop at a time: the client checks a redirect against the
 // allowlist and follows it itself, as it does over its own transport. rt dials, so refusing an address at dial
-// time is rt's, as it is a Doer's: DenyPrivateRanges then checks a request's host before it is sent. A nil rt
-// keeps the client's own transport.
+// time is rt's, as it is a Doer's: DenyPrivateRanges then checks a request's host before it is sent. A nil rt,
+// or a nil *http.Transport, keeps the client's own transport.
 func WithTransport(rt http.RoundTripper) Option {
 	return func(client *HTTPClient) {
-		if rt != nil {
-			client.doer = singleHop(rt)
+		if t, isTransport := rt.(*http.Transport); rt == nil || isTransport && t == nil {
+			return
 		}
+		client.doer = singleHop(rt)
 	}
 }
 
