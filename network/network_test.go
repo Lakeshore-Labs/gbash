@@ -892,3 +892,16 @@ func TestWithTransportReturnsEachRedirectToTheClient(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A nil transport keeps the client's own, which no proxy setting of the host reaches.
+func TestWithTransportOfNilKeepsTheClientsOwn(t *testing.T) {
+	t.Parallel()
+	client, err := New(&Config{AllowedURLPrefixes: []string{"https://*"}}, WithTransport(nil))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	doer, ok := client.doer.(*http.Client)
+	if transport, own := doer.Transport.(*http.Transport); !ok || !own || transport.Proxy != nil {
+		t.Fatalf("doer = %#v, want the client's own transport", client.doer)
+	}
+}
