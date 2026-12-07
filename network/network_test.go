@@ -922,3 +922,14 @@ func TestWithTransportOfNilKeepsTheClientsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A name a transport maps by IDNA is the same origin as nothing, so credentials never follow a redirect between two
+// such names that merely lowercase alike.
+func TestANonASCIIHostIsNoOneElsesOrigin(t *testing.T) {
+	t.Parallel()
+	a, _ := url.Parse("https://ÉXAMPLE.com/a")
+	b, _ := url.Parse("https://éxample.com/a")
+	if urlOrigin(a) == urlOrigin(b) {
+		t.Fatalf("urlOrigin(%s) = urlOrigin(%s) = %s", a, b, urlOrigin(a))
+	}
+}

@@ -715,7 +715,22 @@ func urlOrigin(u *url.URL) string {
 			port = "443"
 		}
 	}
-	return scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+	host := u.Hostname()
+	if !isASCII(host) {
+		// Lowercasing is not how a transport maps such a name to its host (IDNA), so it is the same origin as
+		// nothing: credentials do not follow a redirect to or from it.
+		return u.String()
+	}
+	return scheme + "://" + net.JoinHostPort(strings.ToLower(host), port)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // hasDoubleEncodedSeparator reports whether escaped contains "%25" followed
