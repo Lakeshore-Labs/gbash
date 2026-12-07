@@ -849,6 +849,17 @@ func TestClientAllowsEveryHostOfAWildcardScheme(t *testing.T) {
 	if _, err := client.Do(context.Background(), &Request{URL: "http://example.com/"}); !IsDenied(err) {
 		t.Errorf("Do(http://example.com/) error = %v, want denied: the wildcard is https's alone", err)
 	}
+	// The wildcard is the host's alone: a path still bounds it.
+	client, err = New(&Config{AllowedURLPrefixes: []string{"https://*/v1"}}, WithDoer(staticHTTPDoer{}))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if _, err := client.Do(context.Background(), &Request{URL: "https://api.example.org/v1/users"}); err != nil {
+		t.Errorf("Do(/v1/users) error = %v, want allowed", err)
+	}
+	if _, err := client.Do(context.Background(), &Request{URL: "https://api.example.org/v10"}); !IsDenied(err) {
+		t.Errorf("Do(/v10) error = %v, want denied", err)
+	}
 }
 
 // A port alone is no host, also for a prefix that allows every host.
@@ -901,7 +912,10 @@ func TestWithTransportOfNilKeepsTheClientsOwn(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 	doer, ok := client.doer.(*http.Client)
-	if transport, own := doer.Transport.(*http.Transport); !ok || !own || transport.Proxy != nil {
-		t.Fatalf("doer = %#v, want the client's own transport", client.doer)
+	if !ok {
+		t.Fatalf("doer = %#v, want an *http.Client", client.doer)
+	}
+	if transport, own := doer.Transport.(*http.Transport); !own || transport.Proxy != nil {
+		t.Fatalf("doer's transport = %#v, want the client's own", doer.Transport)
 	}
 }
