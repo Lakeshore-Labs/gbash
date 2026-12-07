@@ -632,7 +632,8 @@ func urlAllowed(target *url.URL, entries []allowListEntry) bool {
 	}
 
 	for _, entry := range entries {
-		if origin != entry.origin {
+		// An entry whose host is "*" matches every host of its scheme.
+		if origin != entry.origin && entry.origin != target.Scheme+"://*" {
 			continue
 		}
 		if allowListPathMatches(pathname, entry.pathPrefix) {

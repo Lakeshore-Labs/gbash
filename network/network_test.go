@@ -835,3 +835,19 @@ func TestDeniedErrorsRedactURLSecrets(t *testing.T) {
 		t.Fatalf("redirect error = %q, want redacted", msg)
 	}
 }
+
+func TestClientAllowsEveryHostOfAWildcardScheme(t *testing.T) {
+	t.Parallel()
+	client, err := New(&Config{AllowedURLPrefixes: []string{"https://*"}}, WithDoer(staticHTTPDoer{}))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	for _, address := range []string{"https://example.com/", "https://api.example.org:8443/v1/users"} {
+		if _, err := client.Do(context.Background(), &Request{URL: address}); err != nil {
+			t.Errorf("Do(%s) error = %v, want allowed", address, err)
+		}
+	}
+	if _, err := client.Do(context.Background(), &Request{URL: "http://example.com/"}); !IsDenied(err) {
+		t.Errorf("Do(http://example.com/) error = %v, want denied: the wildcard is https's alone", err)
+	}
+}
