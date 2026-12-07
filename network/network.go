@@ -620,7 +620,7 @@ func normalizeAllowList(entries []string) (normalized []allowListEntry, problems
 			problems = append(problems, fmt.Sprintf("allowlist URL must not include userinfo: %q", entry))
 			continue
 		}
-		if parsed.Hostname() == "*" && parsed.Port() != "" {
+		if parsed.Hostname() == "*" && parsed.Host != "*" {
 			problems = append(problems, fmt.Sprintf("allowlist URL with host * must not name a port: %q", entry))
 			continue
 		}

@@ -50,7 +50,7 @@ func (staticHTTPDoer) Do(*http.Request) (*http.Response, error) {
 
 func TestNewRejectsInvalidAllowList(t *testing.T) {
 	t.Parallel()
-	for _, prefix := range []string{"example.com", "https://:8443/", "https://*:443/"} {
+	for _, prefix := range []string{"example.com", "https://:8443/", "https://*:443/", "https://*:/"} {
 		if _, err := New(&Config{AllowedURLPrefixes: []string{prefix}}); err == nil {
 			t.Errorf("New(%q) error = nil, want invalid config error", prefix)
 		}
