@@ -50,11 +50,10 @@ func (staticHTTPDoer) Do(*http.Request) (*http.Response, error) {
 
 func TestNewRejectsInvalidAllowList(t *testing.T) {
 	t.Parallel()
-	_, err := New(&Config{
-		AllowedURLPrefixes: []string{"example.com"},
-	})
-	if err == nil {
-		t.Fatal("New() error = nil, want invalid config error")
+	for _, prefix := range []string{"example.com", "https://:8443/", "https://*:443/", "https://*:/"} {
+		if _, err := New(&Config{AllowedURLPrefixes: []string{prefix}}); err == nil {
+			t.Errorf("New(%q) error = nil, want invalid config error", prefix)
+		}
 	}
 }
 
@@ -833,5 +832,104 @@ func TestDeniedErrorsRedactURLSecrets(t *testing.T) {
 	msg := (&RedirectNotAllowedError{URL: "https://x.example/?token=SECRET"}).Error()
 	if strings.Contains(msg, "SECRET") {
 		t.Fatalf("redirect error = %q, want redacted", msg)
+	}
+}
+
+func TestClientAllowsEveryHostOfAWildcardScheme(t *testing.T) {
+	t.Parallel()
+	client, err := New(&Config{AllowedURLPrefixes: []string{"https://*"}}, WithDoer(staticHTTPDoer{}))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	for _, address := range []string{"https://example.com/", "https://api.example.org:8443/v1/users"} {
+		if _, err := client.Do(context.Background(), &Request{URL: address}); err != nil {
+			t.Errorf("Do(%s) error = %v, want allowed", address, err)
+		}
+	}
+	if _, err := client.Do(context.Background(), &Request{URL: "http://example.com/"}); !IsDenied(err) {
+		t.Errorf("Do(http://example.com/) error = %v, want denied: the wildcard is https's alone", err)
+	}
+	// The wildcard is the host's alone: a path still bounds it.
+	client, err = New(&Config{AllowedURLPrefixes: []string{"https://*/v1"}}, WithDoer(staticHTTPDoer{}))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if _, err := client.Do(context.Background(), &Request{URL: "https://api.example.org/v1/users"}); err != nil {
+		t.Errorf("Do(/v1/users) error = %v, want allowed", err)
+	}
+	if _, err := client.Do(context.Background(), &Request{URL: "https://api.example.org/v10"}); !IsDenied(err) {
+		t.Errorf("Do(/v10) error = %v, want denied", err)
+	}
+}
+
+// A port alone is no host, also for a prefix that allows every host.
+func TestClientRefusesAnAddressWithNoHostname(t *testing.T) {
+	t.Parallel()
+	called := false
+	client, err := New(&Config{AllowedURLPrefixes: []string{"https://*"}}, WithDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+		called = true
+		return nil, errors.New("reached")
+	})))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if _, err := client.Do(context.Background(), &Request{URL: "https://:8443/"}); !IsDenied(err) || called {
+		t.Fatalf("Do(https://:8443/) error = %v, doer called %v; want denied before the doer", err, called)
+	}
+}
+
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Over a transport of the embedder's, a redirect still comes back to the client, which checks it before it follows.
+func TestWithTransportReturnsEachRedirectToTheClient(t *testing.T) {
+	t.Parallel()
+	var hops []string
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		hops = append(hops, r.URL.String())
+		return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"https://example.com/private"}}, Body: http.NoBody, Request: r}, nil
+	})
+	client, err := New(&Config{AllowedURLPrefixes: []string{"https://example.com/public/"}}, WithTransport(rt))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	_, err = client.Do(context.Background(), &Request{URL: "https://example.com/public/a", FollowRedirects: true})
+	if !IsDenied(err) || len(hops) != 1 {
+		t.Fatalf("Do() error = %v after hops %v; want the redirect refused before it is sent", err, hops)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A nil transport keeps the client's own, which no proxy setting of the host reaches.
+func TestWithTransportOfNilKeepsTheClientsOwn(t *testing.T) {
+	t.Parallel()
+	var unset *http.Transport
+	for _, rt := range []http.RoundTripper{nil, unset} {
+		client, err := New(&Config{AllowedURLPrefixes: []string{"https://*"}}, WithTransport(rt))
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		doer, ok := client.doer.(*http.Client)
+		if !ok {
+			t.Fatalf("doer = %#v, want an *http.Client", client.doer)
+		}
+		if transport, own := doer.Transport.(*http.Transport); !own || transport == nil || transport.Proxy != nil {
+			t.Fatalf("WithTransport(%#v): doer's transport = %#v, want the client's own", rt, doer.Transport)
+		}
+	}
+}
+
+// A name a transport maps by IDNA is the same origin as nothing, so credentials never follow a redirect between two
+// such names that merely lowercase alike.
+func TestANonASCIIHostIsNoOneElsesOrigin(t *testing.T) {
+	t.Parallel()
+	a, _ := url.Parse("https://ÉXAMPLE.com/a")
+	b, _ := url.Parse("https://éxample.com/a")
+	if urlOrigin(a) == urlOrigin(b) {
+		t.Fatalf("urlOrigin(%s) = urlOrigin(%s) = %s", a, b, urlOrigin(a))
 	}
 }

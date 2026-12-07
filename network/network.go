@@ -168,6 +168,19 @@ func WithDoer(doer HTTPDoer) Option {
 	}
 }
 
+// WithTransport sends each request through rt, one hop at a time: the client checks a redirect against the
+// allowlist and follows it itself, as it does over its own transport. rt dials, so refusing an address at dial
+// time is rt's, as it is a Doer's: DenyPrivateRanges then checks a request's host before it is sent. A nil rt,
+// or a nil *http.Transport, keeps the client's own transport.
+func WithTransport(rt http.RoundTripper) Option {
+	return func(client *HTTPClient) {
+		if t, isTransport := rt.(*http.Transport); rt == nil || isTransport && t == nil {
+			return
+		}
+		client.doer = singleHop(rt)
+	}
+}
+
 func WithResolver(resolver Resolver) Option {
 	return func(client *HTTPClient) {
 		client.resolver = resolver
@@ -196,16 +209,21 @@ func New(cfg *Config, opts ...Option) (*HTTPClient, error) {
 }
 
 func (c *HTTPClient) defaultDoer() HTTPDoer {
+	return singleHop(&http.Transport{
+		Proxy:                 nil,
+		DialContext:           c.dialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	})
+}
+
+// singleHop is a client over rt that returns a redirect rather than following it, so Do checks every hop.
+func singleHop(rt http.RoundTripper) *http.Client {
 	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			DialContext:           c.dialContext,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-		},
+		Transport: rt,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -472,7 +490,7 @@ func (c *HTTPClient) allowedURL(ctx context.Context, rawURL string) (*url.URL, e
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return nil, &AccessDeniedError{URL: rawURL, Reason: "only http and https are allowed"}
 	}
-	if parsed.Host == "" || parsed.Opaque != "" {
+	if parsed.Hostname() == "" || parsed.Opaque != "" {
 		return nil, &AccessDeniedError{URL: rawURL, Reason: "missing host"}
 	}
 	if err := normalizeURLPath(parsed); err != nil {
@@ -591,7 +609,7 @@ func normalizeAllowList(entries []string) (normalized []allowListEntry, problems
 			continue
 		}
 		parsed, err := url.Parse(entry)
-		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
 			problems = append(problems, fmt.Sprintf("invalid allowlist URL %q", entry))
 			continue
 		}
@@ -601,6 +619,10 @@ func normalizeAllowList(entries []string) (normalized []allowListEntry, problems
 		}
 		if parsed.User != nil {
 			problems = append(problems, fmt.Sprintf("allowlist URL must not include userinfo: %q", entry))
+			continue
+		}
+		if parsed.Hostname() == "*" && parsed.Host != "*" {
+			problems = append(problems, fmt.Sprintf("allowlist URL with host * must not name a port: %q", entry))
 			continue
 		}
 		if err := normalizeURLPath(parsed); err != nil {
@@ -632,7 +654,8 @@ func urlAllowed(target *url.URL, entries []allowListEntry) bool {
 	}
 
 	for _, entry := range entries {
-		if origin != entry.origin {
+		// An entry whose host is "*" matches every host of its scheme.
+		if origin != entry.origin && entry.origin != target.Scheme+"://*" {
 			continue
 		}
 		if allowListPathMatches(pathname, entry.pathPrefix) {
@@ -692,7 +715,22 @@ func urlOrigin(u *url.URL) string {
 			port = "443"
 		}
 	}
-	return scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+	host := u.Hostname()
+	if !isASCII(host) {
+		// Lowercasing is not how a transport maps such a name to its host (IDNA), so it is the same origin as
+		// nothing: credentials do not follow a redirect to or from it.
+		return u.String()
+	}
+	return scheme + "://" + net.JoinHostPort(strings.ToLower(host), port)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // hasDoubleEncodedSeparator reports whether escaped contains "%25" followed
