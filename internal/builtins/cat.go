@@ -1,6 +1,7 @@
 package builtins
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -440,19 +441,30 @@ func catErrorMessage(name, label string, err error) string {
 	return fmt.Sprintf("%s: %s", name, message)
 }
 
+const catBlockSize = 32 << 10
+
 func writeCatInput(w io.Writer, input catInput, opts catOptions, state *catOutputState) error {
+	// writeCatData writes a byte at a time, and each write may cost the host work.
+	out := bufio.NewWriterSize(w, catBlockSize)
 	if input.reader != nil {
-		return writeCatReader(w, input.reader, opts, state)
+		return writeCatReader(out, input.reader, opts, state)
 	}
-	return writeCatData(w, input.data, opts, state)
+	if err := writeCatData(out, input.data, opts, state); err != nil {
+		return err
+	}
+	return out.Flush()
 }
 
-func writeCatReader(w io.Writer, reader io.Reader, opts catOptions, state *catOutputState) error {
-	buf := make([]byte, 32<<10)
+// writeCatReader flushes after each read, so that a slow input's output is seen as it arrives.
+func writeCatReader(w *bufio.Writer, reader io.Reader, opts catOptions, state *catOutputState) error {
+	buf := make([]byte, catBlockSize)
 	for {
 		n, err := reader.Read(buf)
 		if n > 0 {
 			if writeErr := writeCatData(w, buf[:n], opts, state); writeErr != nil {
+				return writeErr
+			}
+			if writeErr := w.Flush(); writeErr != nil {
 				return writeErr
 			}
 		}

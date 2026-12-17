@@ -1,6 +1,7 @@
 package builtins_test
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -215,5 +216,43 @@ func TestCatStopsQuietlyWhenCancelled(t *testing.T) {
 	}
 	if result.ExitCode != 124 || strings.Contains(result.Stderr, "cat:") || result.Stdout != "" {
 		t.Fatalf("got exit=%d stdout=%q stderr=%q", result.ExitCode, result.Stdout, result.Stderr)
+	}
+}
+
+// writeCounter counts the writes that reach a command's standard output.
+type writeCounter struct {
+	bytes.Buffer
+	writes int
+}
+
+func (w *writeCounter) Write(p []byte) (int, error) {
+	w.writes++
+	return w.Buffer.Write(p)
+}
+
+// A host may do work for each write, so cat writes blocks and not bytes, with and without options that look at each
+// byte.
+func TestCatWritesInBlocks(t *testing.T) {
+	t.Parallel()
+	line := strings.Repeat("x", 99) + "\n"
+	input := strings.Repeat(line, 1000)
+	for _, tt := range []struct{ script, want string }{
+		{"cat", input},
+		{"cat -E", strings.Repeat(strings.TrimSuffix(line, "\n")+"$\n", 1000)},
+	} {
+		t.Run(tt.script, func(t *testing.T) {
+			t.Parallel()
+			rt := newRuntime(t, &Config{})
+			out := new(writeCounter)
+			if _, err := rt.Run(context.Background(), &ExecutionRequest{Script: tt.script, Stdin: strings.NewReader(input), Stdout: out}); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if out.String() != tt.want {
+				t.Errorf("stdout is %d bytes, want %d", out.Len(), len(tt.want))
+			}
+			if out.writes > 20 {
+				t.Errorf("%d bytes took %d writes", out.Len(), out.writes)
+			}
+		})
 	}
 }
