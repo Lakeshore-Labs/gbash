@@ -1,12 +1,14 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"io"
 	stdfs "io/fs"
 )
 
 type capturePassthroughWriter struct {
+	ctx         context.Context
 	capture     io.Writer
 	passthrough io.Writer
 }
@@ -22,11 +24,14 @@ type captureRedirectedWriter struct {
 	redirected redirectedPassthrough
 }
 
-func newCapturePassthroughWriter(capture *captureBuffer, passthrough io.Writer) io.Writer {
+// newCapturePassthroughWriter copies what a command writes to capture and to passthrough, the caller's writer, until ctx
+// ends. Then a write fails, so that a command that does not check its context stops at its next write.
+func newCapturePassthroughWriter(ctx context.Context, capture *captureBuffer, passthrough io.Writer) io.Writer {
 	if passthrough == nil {
 		return capture
 	}
 	base := &capturePassthroughWriter{
+		ctx:         ctx,
 		capture:     capture,
 		passthrough: passthrough,
 	}
@@ -40,6 +45,9 @@ func newCapturePassthroughWriter(capture *captureBuffer, passthrough io.Writer) 
 }
 
 func (w *capturePassthroughWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
 	if _, err := w.capture.Write(p); err != nil {
 		return 0, err
 	}
