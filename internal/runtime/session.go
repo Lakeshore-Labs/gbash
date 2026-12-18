@@ -24,13 +24,13 @@ import (
 
 func (s *Session) Exec(ctx context.Context, req *ExecutionRequest) (*ExecutionResult, error) {
 	if isReentrantSessionCall(ctx, s) {
-		return s.exec(ctx, req)
+		return s.exec(ctx, req, false)
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.exec(withSessionCallContext(ctx, s), req)
+	return s.exec(withSessionCallContext(ctx, s), req, true)
 }
 
 func (s *Session) Interact(ctx context.Context, req *InteractiveRequest) (*InteractiveResult, error) {
@@ -44,7 +44,8 @@ func (s *Session) Interact(ctx context.Context, req *InteractiveRequest) (*Inter
 	return s.interact(withSessionCallContext(ctx, s), req)
 }
 
-func (s *Session) exec(ctx context.Context, req *ExecutionRequest) (*ExecutionResult, error) {
+// exec runs req. A top-level run, as against a nested one, ends its output when ctx does (outputGuard).
+func (s *Session) exec(ctx context.Context, req *ExecutionRequest, top bool) (*ExecutionResult, error) {
 	if req == nil {
 		req = &ExecutionRequest{}
 	}
@@ -93,8 +94,12 @@ func (s *Session) exec(ctx context.Context, req *ExecutionRequest) (*ExecutionRe
 	stderr := newSpillingCaptureBuffer(limits.MaxStderrBytes, req.SpillDir, req.MaxSpillBytes)
 	defer stdout.Close()
 	defer stderr.Close()
-	stdoutWriter := newCapturePassthroughWriter(stdout, req.Stdout)
-	stderrWriter := newCapturePassthroughWriter(stderr, req.Stderr)
+	var guard *outputGuard
+	if top {
+		guard = &outputGuard{ctx: ctx}
+	}
+	stdoutWriter := newCapturePassthroughWriter(stdout, req.Stdout, guard)
+	stderrWriter := newCapturePassthroughWriter(stderr, req.Stderr, guard)
 	ctx, execStdin := bindExecutionTTY(ctx, req.Stdin, stdoutWriter)
 	executionID := nextTraceID("exec")
 	recorder, traceBuffer := newExecutionTraceRecorder(ctx, s.id, executionID, s.cfg.Tracing, true)
@@ -220,6 +225,10 @@ func (s *Session) exec(ctx context.Context, req *ExecutionRequest) (*ExecutionRe
 		result.ShellExited = runResult.ShellExited
 	}
 
+	if guard.Refused() && !errors.Is(runErr, context.Canceled) && !errors.Is(runErr, context.DeadlineExceeded) {
+		// Its output ended with its context, so whatever the command made of the failed write, the run was cut short.
+		runErr = ctx.Err()
+	}
 	handled := classifyExecutionControlError(ctx, req.Timeout, runErr, stderr, result)
 	finishCapturedOutput(result, stdout, stderr)
 	logExecutionOutputs(ctx, s.cfg.Logger, &baseLogEvent, result)
@@ -382,7 +391,7 @@ func (s *Session) interact(ctx context.Context, req *InteractiveRequest) (*Inter
 }
 
 func (s *Session) subexecCallback(ctx context.Context, req *commands.ExecutionRequest) (*commands.ExecutionResult, error) {
-	result, err := s.exec(ctx, executionRequestFromCommand(req))
+	result, err := s.exec(ctx, executionRequestFromCommand(req), false)
 	return result.commandResult(), err
 }
 
